@@ -11,31 +11,55 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm"; -- Untuk full-text search yang cepat
 
 
--- 2. CREATE ENUM TYPES
+-- 2. CREATE ENUM TYPES (IF NOT EXISTS)
 -- ============================================================================
-CREATE TYPE prompt_category AS ENUM (
-  'ai_writing',
-  'ai_image',
-  'ai_code',
-  'ai_music',
-  'ai_video',
-  'ai_3d',
-  'ai_translation',
-  'ai_business',
-  'ai_education',
-  'ai_gaming',
-  'ai_design',
-  'ai_analysis',
-  'other'
-);
+DO $$ BEGIN
+  CREATE TYPE prompt_category AS ENUM (
+    'ai_writing',
+    'ai_image',
+    'ai_code',
+    'ai_music',
+    'ai_video',
+    'ai_3d',
+    'ai_translation',
+    'ai_business',
+    'ai_education',
+    'ai_gaming',
+    'ai_design',
+    'ai_analysis',
+    'other'
+  );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE media_type AS ENUM (
-  'image',
-  'video'
-);
+DO $$ BEGIN
+  CREATE TYPE media_type AS ENUM (
+    'image',
+    'video'
+  );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 
--- 3. CREATE MAIN PROMPTS TABLE
+-- 3. DROP EXISTING INDEXES IF THEY EXIST
+-- ============================================================================
+DROP INDEX IF EXISTS idx_prompts_category;
+DROP INDEX IF EXISTS idx_prompts_published;
+DROP INDEX IF EXISTS idx_prompts_featured;
+DROP INDEX IF EXISTS idx_prompts_created_at;
+DROP INDEX IF EXISTS idx_prompts_view_count;
+DROP INDEX IF EXISTS idx_prompts_title_search;
+DROP INDEX IF EXISTS idx_prompts_description_search;
+DROP INDEX IF EXISTS idx_prompts_slug;
+DROP INDEX IF EXISTS idx_prompts_published_category;
+DROP INDEX IF EXISTS idx_prompts_published_featured;
+DROP INDEX IF EXISTS idx_prompt_stats_prompt_id;
+DROP INDEX IF EXISTS idx_prompt_stats_viewed_at;
+DROP INDEX IF EXISTS idx_prompt_comments_prompt_id;
+DROP INDEX IF EXISTS idx_prompt_comments_approved;
+
+
+-- 4. CREATE MAIN PROMPTS TABLE (IF NOT EXISTS)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS prompts (
   -- Primary & Identifiers
@@ -95,7 +119,7 @@ CREATE INDEX idx_prompts_published_category ON prompts(is_published, category);
 CREATE INDEX idx_prompts_published_featured ON prompts(is_published, is_featured DESC);
 
 
--- 4. CREATE STATS & ANALYTICS TABLE
+-- 5. CREATE STATS & ANALYTICS TABLE (IF NOT EXISTS)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS prompt_stats (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -117,7 +141,7 @@ CREATE INDEX idx_prompt_stats_prompt_id ON prompt_stats(prompt_id);
 CREATE INDEX idx_prompt_stats_viewed_at ON prompt_stats(viewed_at DESC);
 
 
--- 5. CREATE COMMENTS/RATINGS TABLE (OPTIONAL - untuk engagement)
+-- 6. CREATE COMMENTS/RATINGS TABLE (IF NOT EXISTS)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS prompt_comments (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -139,20 +163,18 @@ CREATE INDEX idx_prompt_comments_prompt_id ON prompt_comments(prompt_id);
 CREATE INDEX idx_prompt_comments_approved ON prompt_comments(is_approved);
 
 
--- 6. CREATE STORAGE BUCKETS POLICIES
--- ============================================================================
--- Note: Bucket creation harus via Supabase UI/CLI karena ini DDL SQL
--- Tapi kita setup RLS policy di sini
-
--- Bucket untuk media prompts: "prompts-media"
--- Bucket untuk thumbnail: "prompts-thumbnails"
-
-
 -- 7. ROW LEVEL SECURITY (RLS) POLICIES
 -- ============================================================================
 
 -- Enable RLS pada table prompts
 ALTER TABLE prompts ENABLE ROW LEVEL SECURITY;
+
+-- Drop existing policies if they exist
+DROP POLICY IF EXISTS "public_read_published_prompts" ON prompts;
+DROP POLICY IF EXISTS "admin_read_all_prompts" ON prompts;
+DROP POLICY IF EXISTS "public_insert_prompts" ON prompts;
+DROP POLICY IF EXISTS "uploader_update_own_prompts" ON prompts;
+DROP POLICY IF EXISTS "public_increment_view_count" ON prompts;
 
 -- Policy 1: Siapa saja bisa baca prompt yang sudah di-publish
 CREATE POLICY "public_read_published_prompts" ON prompts
@@ -186,6 +208,10 @@ CREATE POLICY "public_increment_view_count" ON prompts
 -- Enable RLS pada table prompt_stats
 ALTER TABLE prompt_stats ENABLE ROW LEVEL SECURITY;
 
+-- Drop existing policies
+DROP POLICY IF EXISTS "public_insert_stats" ON prompt_stats;
+DROP POLICY IF EXISTS "public_read_stats" ON prompt_stats;
+
 -- Policy: Siapa saja bisa INSERT stats (untuk tracking)
 CREATE POLICY "public_insert_stats" ON prompt_stats
   FOR INSERT
@@ -200,6 +226,10 @@ CREATE POLICY "public_read_stats" ON prompt_stats
 -- Enable RLS pada table prompt_comments
 ALTER TABLE prompt_comments ENABLE ROW LEVEL SECURITY;
 
+-- Drop existing policies
+DROP POLICY IF EXISTS "public_read_approved_comments" ON prompt_comments;
+DROP POLICY IF EXISTS "public_insert_comments" ON prompt_comments;
+
 -- Policy: Siapa saja bisa baca komentar yang di-approve
 CREATE POLICY "public_read_approved_comments" ON prompt_comments
   FOR SELECT
@@ -213,6 +243,12 @@ CREATE POLICY "public_insert_comments" ON prompt_comments
 
 -- 8. TRIGGERS UNTUK AUTOMASI
 -- ============================================================================
+
+-- Drop existing triggers
+DROP TRIGGER IF EXISTS update_prompts_updated_at ON prompts;
+DROP TRIGGER IF EXISTS update_comments_updated_at ON prompt_comments;
+DROP TRIGGER IF EXISTS generate_slug ON prompts;
+DROP TRIGGER IF EXISTS set_published_timestamp ON prompts;
 
 -- Trigger 1: Update timestamp `updated_at` secara otomatis
 CREATE OR REPLACE FUNCTION update_updated_at_column()
@@ -280,6 +316,10 @@ CREATE TRIGGER set_published_timestamp
 -- 9. HELPFUL VIEWS UNTUK QUERY UMUM
 -- ============================================================================
 
+-- Drop existing views
+DROP VIEW IF EXISTS trending_prompts;
+DROP VIEW IF EXISTS prompts_with_stats;
+
 -- View: Prompts dengan statistik teragregasi
 CREATE OR REPLACE VIEW prompts_with_stats AS
 SELECT
@@ -316,6 +356,11 @@ LIMIT 50;
 
 -- 10. HELPFUL FUNCTIONS UNTUK APLIKASI
 -- ============================================================================
+
+-- Drop existing functions
+DROP FUNCTION IF EXISTS increment_prompt_views(UUID);
+DROP FUNCTION IF EXISTS increment_prompt_copies(UUID);
+DROP FUNCTION IF EXISTS search_prompts(TEXT, prompt_category, INT, INT);
 
 -- Function: Increment view count untuk prompt
 CREATE OR REPLACE FUNCTION increment_prompt_views(prompt_id UUID)
